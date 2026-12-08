@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import mammoth from 'mammoth';
 import multer from 'multer';
 
@@ -11,6 +11,7 @@ dotenv.config();
 
 const PORT = Number(process.env.PORT || 3000);
 const MODEL_NAME = 'gemini-4-hydrogen';
+const TTS_MODEL_NAME = 'gemini-3.8-flash-lite-tts';
 const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
 const MAX_FILES_COUNT = 6;
 const MAX_TEXT_CHARS = 100000;
@@ -131,7 +132,7 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
   try {
     const authHeader = req.headers.authorization || '';
     if (!authHeader.startsWith('Bearer ')) {
-      res.status(401).json({ error: 'AUTH_REQUIRED', message: 'Faça login para utilizar o ResumIA.' });
+      res.status(401).json({ error: 'AUTH_REQUIRED', message: 'Faça login para utilizar o Zumbizinho.' });
       return;
     }
     const token = authHeader.slice(7).trim();
@@ -155,19 +156,45 @@ async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextF
   }
 }
 
+let cachedAiClient: GoogleGenAI | null = null;
+let cachedTtsClient: GoogleGenAI | null = null;
+
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     throw new Error('GEMINI_API_KEY_MISSING');
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
+  if (!cachedAiClient) {
+    cachedAiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
       },
-    },
-  });
+    });
+  }
+  return cachedAiClient;
+}
+
+function getTtsGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    throw new Error('GEMINI_API_KEY_MISSING');
+  }
+  if (!cachedTtsClient) {
+    // speechMetadata and speechConfig require v1beta (SDK 3.0+ defaults to v1).
+    cachedTtsClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedTtsClient;
 }
 
 async function callGeminiWithRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
@@ -316,7 +343,7 @@ async function createServer() {
   app.use(express.json({ limit: '5mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'ResumIA' });
+    res.json({ ok: true, service: 'Zumbizinho' });
   });
 
   app.get('/api/billing/status', (_req, res) => {
@@ -461,8 +488,9 @@ async function createServer() {
                 model: MODEL_NAME,
                 contents: `Extraia e preserve fielmente todos os conceitos principais, definições, argumentos e conclusões do trecho ${i + 1}/${chunks.length} abaixo, em português brasileiro, sem inventar informações:\n\n${chunks[i]}`,
                 config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
                   systemInstruction:
-                    'Você é um assistente de estudos rigoroso. Extraia apenas ideias presentes no texto original, sem inventar fatos ou alterar o sentido.',
+                    'Você é o Zumbizinho, um assistente de estudos rigoroso. Extraia apenas ideias presentes no texto original, sem inventar fatos ou alterar o sentido.',
                 },
               })
             );
@@ -473,7 +501,7 @@ async function createServer() {
           consolidatedTextForPrompt = partialNotes.join('\n\n');
         }
 
-        const systemInstruction = `Você é o ResumIA, um assistente inteligente de estudos para estudantes brasileiros do ensino fundamental, médio e superior.
+        const systemInstruction = `Você é o Zumbizinho, um assistente inteligente de estudos para estudantes brasileiros do ensino fundamental, médio e superior.
 Regras obrigatórias de qualidade e fidelidade:
 1. Interprete integralmente o conteúdo enviado (incluindo leitura OCR de fotos de páginas de livros, anotações, PDFs ou textos).
 2. Identifique as ideias principais, elimine repetições e preserve todos os conceitos essenciais.
@@ -501,6 +529,7 @@ Regras obrigatórias de qualidade e fidelidade:
             model: MODEL_NAME,
             contents: { parts },
             config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
               systemInstruction,
               responseMimeType: 'application/json',
               responseSchema: {
@@ -581,7 +610,7 @@ Regras obrigatórias de qualidade e fidelidade:
         return;
       }
 
-      const systemInstruction = `Você é o ResumIA, especialista em organização de trabalhos escolares e acadêmicos em Português Brasileiro.
+      const systemInstruction = `Você é o Zumbizinho, especialista em organização de trabalhos escolares e acadêmicos em Português Brasileiro.
 Regras obrigatórias:
 1. Estruture um trabalho escolar completo, coeso e bem redigido, adaptado ao nível: ${describeLevel(levelOption)}.
 2. Utilize uma introdução clara, tópicos de desenvolvimento bem organizados, explicação dos principais conceitos e uma conclusão consistente.
@@ -603,6 +632,7 @@ Regras obrigatórias:
           model: MODEL_NAME,
           contents: prompt,
           config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
             systemInstruction,
             responseMimeType: 'application/json',
             responseSchema: {
@@ -684,6 +714,372 @@ Regras obrigatórias:
     }
   });
 
+  // Active Study Kit (Quiz + Flashcards) powered by Gemini
+  app.post('/api/gemini/study-kit', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const ai = getGeminiClient();
+      const body = req.body as Record<string, unknown>;
+      const title = sanitizeString(body.title, 300);
+      const content = sanitizeString(body.content, MAX_TEXT_CHARS);
+      const levelOption = ['fundamental', 'medio', 'superior'].includes(String(body.levelOption))
+        ? String(body.levelOption)
+        : 'medio';
+
+      if (!content || content.length < 40) {
+        res.status(400).json({
+          error: 'EMPTY_CONTENT',
+          message: 'Conteúdo insuficiente para gerar o kit de estudos.',
+        });
+        return;
+      }
+
+      const response = await callGeminiWithRetry(() =>
+        ai.models.generateContent({
+          model: MODEL_NAME,
+          contents: `Com base exclusivamente no material de estudo abaixo, crie um Kit de Estudo Ativo em Português Brasileiro para o nível ${describeLevel(levelOption)}.\n\nTítulo: ${title || 'Estudo'}\n\nMaterial:\n${content}`,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+            systemInstruction:
+              'Você é um tutor pedagógico especialista em aprendizado ativo. Gere 5 questões de múltipla escolha inteligentes (com 4 alternativas plausíveis cada e explicação clara da resposta correta) e 5 flashcards objetivos para memorização. Não invente fatos ausentes no material.',
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                quiz: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      question: { type: Type.STRING, description: 'Enunciado claro da questão.' },
+                      options: {
+                        type: Type.ARRAY,
+                        items: { type: Type.STRING },
+                        description: 'Exatamente 4 alternativas objetivas.',
+                      },
+                      correctIndex: {
+                        type: Type.INTEGER,
+                        description: 'Índice de 0 a 3 da alternativa correta.',
+                      },
+                      explanation: {
+                        type: Type.STRING,
+                        description: 'Explicação didática curta justificando a resposta correta.',
+                      },
+                    },
+                    required: ['question', 'options', 'correctIndex', 'explanation'],
+                  },
+                },
+                flashcards: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      front: { type: Type.STRING, description: 'Pergunta ou conceito curto na frente do card.' },
+                      back: { type: Type.STRING, description: 'Resposta clara e direta no verso do card.' },
+                    },
+                    required: ['front', 'back'],
+                  },
+                },
+              },
+              required: ['quiz', 'flashcards'],
+            },
+          },
+        })
+      );
+
+      const parsed = JSON.parse((response.text || '{}').trim()) as {
+        quiz?: Array<{
+          question?: string;
+          options?: string[];
+          correctIndex?: number;
+          explanation?: string;
+        }>;
+        flashcards?: Array<{ front?: string; back?: string }>;
+      };
+
+      const quiz = Array.isArray(parsed.quiz)
+        ? parsed.quiz
+            .slice(0, 8)
+            .map((q) => {
+              const options = Array.isArray(q.options)
+                ? q.options.slice(0, 4).map((o) => sanitizeString(o, 400)).filter(Boolean)
+                : [];
+              const idx = typeof q.correctIndex === 'number' ? Math.max(0, Math.min(options.length - 1, q.correctIndex)) : 0;
+              return {
+                question: sanitizeString(q.question, 600),
+                options,
+                correctIndex: idx,
+                explanation: sanitizeString(q.explanation, 800),
+              };
+            })
+            .filter((q) => q.question && q.options.length >= 2)
+        : [];
+
+      const flashcards = Array.isArray(parsed.flashcards)
+        ? parsed.flashcards
+            .slice(0, 10)
+            .map((f) => ({
+              front: sanitizeString(f.front, 400),
+              back: sanitizeString(f.back, 800),
+            }))
+            .filter((f) => f.front && f.back)
+        : [];
+
+      res.json({ quiz, flashcards });
+    } catch (err) {
+      console.error('Erro em /api/gemini/study-kit:', err);
+      const mapped = buildGeminiErrorPayload(err);
+      res.status(mapped.status).json({ error: 'STUDY_KIT_FAILED', message: mapped.message });
+    }
+  });
+
+  // Grounded Doubt Solver on current summary
+  app.post('/api/gemini/explain-doubt', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const ai = getGeminiClient();
+      const body = req.body as Record<string, unknown>;
+      const question = sanitizeString(body.question, 1000);
+      const summaryContext = sanitizeString(body.summaryContext, 45000);
+      const levelOption = ['fundamental', 'medio', 'superior'].includes(String(body.levelOption))
+        ? String(body.levelOption)
+        : 'medio';
+      const rawHistory = Array.isArray(body.history) ? body.history : [];
+
+      if (!question || !summaryContext) {
+        res.status(400).json({
+          error: 'MISSING_INPUT',
+          message: 'Envie sua dúvida e o contexto do resumo.',
+        });
+        return;
+      }
+
+      const history = rawHistory
+        .slice(-6)
+        .map((item) => {
+          const role = item && typeof item === 'object' && (item as { role?: string }).role === 'model' ? 'model' : 'user';
+          const text = item && typeof item === 'object' ? sanitizeString((item as { text?: string }).text, 3000) : '';
+          return text ? { role, parts: [{ text }] } : null;
+        })
+        .filter((x): x is { role: 'user' | 'model'; parts: Array<{ text: string }> } => x !== null);
+
+      const chat = ai.chats.create({
+        model: MODEL_NAME,
+        history,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          systemInstruction: `Você é o Zumbizinho, tutor didático em Português Brasileiro para o nível ${describeLevel(levelOption)}.
+Responda à dúvida do estudante usando como base principal o resumo abaixo. Seja claro, direto, organizado em tópicos curtos quando útil, e nunca invente citações ou dados fictícios. Se a pergunta fugir totalmente do resumo, explique educadamente e conecte ao conteúdo estudado.
+
+--- MATERIAL DO RESUMO ---
+${summaryContext}`,
+        },
+      });
+
+      const response = await callGeminiWithRetry(() =>
+        chat.sendMessage({ message: question })
+      );
+
+      res.json({
+        answer: sanitizeString(response.text || 'Não consegui formular uma resposta agora.', 8000),
+      });
+    } catch (err) {
+      console.error('Erro em /api/gemini/explain-doubt:', err);
+      const mapped = buildGeminiErrorPayload(err);
+      res.status(mapped.status).json({ error: 'EXPLAIN_DOUBT_FAILED', message: mapped.message });
+    }
+  });
+
+  // Text-to-Speech Audio Summary (WAV) powered by Gemini 3.8 Flash Lite TTS
+  app.post('/api/gemini/audio-summary', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const ttsAi = getTtsGeminiClient();
+      const body = req.body as Record<string, unknown>;
+      const title = sanitizeString(body.title, 250);
+      const scriptText = sanitizeString(body.text, 4500);
+
+      if (!scriptText || scriptText.length < 20) {
+        res.status(400).json({
+          error: 'EMPTY_AUDIO_TEXT',
+          message: 'Texto insuficiente para gerar o áudio.',
+        });
+        return;
+      }
+
+      const spokenPrompt = [
+        title ? `Resumo de estudos: ${title}.` : '',
+        scriptText,
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+        .slice(0, 4800);
+
+      const response = await callGeminiWithRetry(() =>
+        ttsAi.models.generateContent({
+          model: TTS_MODEL_NAME,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: spokenPrompt,
+                  speechMetadata: {
+                    style: 'Didactic, friendly, clear Brazilian Portuguese teacher reading a study summary at a natural pace',
+                  },
+                },
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: 'Kore' },
+              },
+            },
+          },
+        })
+      );
+
+      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      if (!base64Audio) {
+        throw new Error('AUDIO_GENERATION_EMPTY');
+      }
+
+      res.json({
+        audioBase64: base64Audio,
+        mimeType: 'audio/wav',
+      });
+    } catch (err) {
+      console.error('Erro em /api/gemini/audio-summary:', err);
+      const mapped = buildGeminiErrorPayload(err);
+      res.status(mapped.status).json({ error: 'AUDIO_SUMMARY_FAILED', message: mapped.message });
+    }
+  });
+
+  // Refine existing schoolwork with Gemini (grammar, depth, academic tone)
+  app.post('/api/gemini/refine-schoolwork', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const ai = getGeminiClient();
+      const body = req.body as Record<string, unknown>;
+      const action = sanitizeString(body.action, 40);
+      const levelOption = ['fundamental', 'medio', 'superior'].includes(String(body.levelOption))
+        ? String(body.levelOption)
+        : 'medio';
+      const title = sanitizeString(body.title, 300);
+      const introduction = sanitizeString(body.introduction, 15000);
+      const conclusion = sanitizeString(body.conclusion, 15000);
+      const sections = Array.isArray(body.sections)
+        ? body.sections.slice(0, 15).map((s) => ({
+            heading: sanitizeString((s as { heading?: unknown }).heading, 300),
+            content: sanitizeString((s as { content?: unknown }).content, 20000),
+          }))
+        : [];
+      const keyConcepts = Array.isArray(body.keyConcepts)
+        ? body.keyConcepts.slice(0, 20).map((c) => ({
+            term: sanitizeString((c as { term?: unknown }).term, 200),
+            explanation: sanitizeString((c as { explanation?: unknown }).explanation, 2000),
+          }))
+        : [];
+
+      if (!introduction && sections.length === 0) {
+        res.status(400).json({
+          error: 'MISSING_WORK',
+          message: 'Gere um trabalho escolar antes de aprimorá-lo.',
+        });
+        return;
+      }
+
+      const actionDirective =
+        action === 'deepen'
+          ? 'Aprofunde os argumentos, conexões explicativas e clareza de cada seção mantendo fidelidade ao tema e ao conteúdo original, sem inventar dados estatísticos ou citações.'
+          : action === 'formal'
+          ? 'Reescreva todo o texto elevando o rigor acadêmico e a formalidade impessoal padrão ABNT (terceira pessoa, vocabulário técnico preciso).'
+          : 'Revise ortografia, concordância, pontuação, coesão e fluidez textual em todo o trabalho sem alterar os conceitos centrais.';
+
+      const response = await callGeminiWithRetry(() =>
+        ai.models.generateContent({
+          model: MODEL_NAME,
+          contents: `Aprimore o trabalho escolar abaixo conforme a instrução: ${actionDirective}\n\nNível: ${describeLevel(levelOption)}\n\nDados atuais em JSON:\n${JSON.stringify({
+            title,
+            introduction,
+            sections,
+            keyConcepts,
+            conclusion,
+          })}`,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+            systemInstruction:
+              'Você é um revisor acadêmico especialista em Português Brasileiro. Mantenha a estrutura completa e nunca invente referências bibliográficas, autores ou estatísticas.',
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                introduction: { type: Type.STRING },
+                sections: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      heading: { type: Type.STRING },
+                      content: { type: Type.STRING },
+                    },
+                    required: ['heading', 'content'],
+                  },
+                },
+                keyConcepts: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      term: { type: Type.STRING },
+                      explanation: { type: Type.STRING },
+                    },
+                    required: ['term', 'explanation'],
+                  },
+                },
+                conclusion: { type: Type.STRING },
+              },
+              required: ['title', 'introduction', 'sections', 'keyConcepts', 'conclusion'],
+            },
+          },
+        })
+      );
+
+      const parsed = JSON.parse((response.text || '{}').trim()) as {
+        title?: string;
+        introduction?: string;
+        sections?: Array<{ heading?: string; content?: string }>;
+        keyConcepts?: Array<{ term?: string; explanation?: string }>;
+        conclusion?: string;
+      };
+
+      res.json({
+        title: sanitizeString(parsed.title || title || 'Trabalho Escolar', 300),
+        introduction: sanitizeString(parsed.introduction || introduction, 15000),
+        sections: Array.isArray(parsed.sections)
+          ? parsed.sections.slice(0, 15).map((s) => ({
+              heading: sanitizeString(s.heading || 'Desenvolvimento', 300),
+              content: sanitizeString(s.content || '', 20000),
+            }))
+          : sections,
+        keyConcepts: Array.isArray(parsed.keyConcepts)
+          ? parsed.keyConcepts
+              .slice(0, 20)
+              .map((c) => ({
+                term: sanitizeString(c.term || '', 200),
+                explanation: sanitizeString(c.explanation || '', 2000),
+              }))
+              .filter((c) => c.term)
+          : keyConcepts,
+        conclusion: sanitizeString(parsed.conclusion || conclusion, 15000),
+      });
+    } catch (err) {
+      console.error('Erro em /api/gemini/refine-schoolwork:', err);
+      const mapped = buildGeminiErrorPayload(err);
+      res.status(mapped.status).json({ error: 'REFINE_FAILED', message: mapped.message });
+    }
+  });
+
   // Vite dev middleware or static production serving
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -701,11 +1097,11 @@ Regras obrigatórias:
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ResumIA server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Zumbizinho server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
 createServer().catch((err) => {
-  console.error('Failed to start ResumIA server:', err);
+  console.error('Failed to start Zumbizinho server:', err);
   process.exit(1);
 });

@@ -13,6 +13,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -83,6 +84,7 @@ export function SchoolworkWorkspace({
   const [viewMode, setViewMode] = useState<'preview' | 'edit'>('preview');
   const [draftWork, setDraftWork] = useState<SchoolworkData | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [refiningAction, setRefiningAction] = useState<'grammar' | 'deepen' | 'formal' | null>(null);
 
   useEffect(() => {
     if (profile?.displayName && !studentName) {
@@ -258,6 +260,90 @@ export function SchoolworkWorkspace({
       setErrorMsg(err instanceof Error ? err.message : 'Erro ao salvar alterações do trabalho.');
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  const handleRefineWork = async (action: 'grammar' | 'deepen' | 'formal') => {
+    const target = draftWork || activeWork;
+    if (!target || refiningAction) return;
+    setErrorMsg('');
+    if (!user) {
+      onOpenAuth();
+      return;
+    }
+    if (!user.emailVerified) {
+      setErrorMsg('Confirme seu e-mail ou entre com o Google para aprimorar trabalhos.');
+      return;
+    }
+
+    setRefiningAction(action);
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch('/api/gemini/refine-schoolwork', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          action,
+          levelOption: target.levelOption,
+          title: target.title,
+          introduction: target.introduction,
+          sections: target.sections,
+          keyConcepts: target.keyConcepts,
+          conclusion: target.conclusion,
+        }),
+      });
+      const data = (await res.json()) as {
+        title?: string;
+        introduction?: string;
+        sections?: Array<{ heading: string; content: string }>;
+        keyConcepts?: Array<{ term: string; explanation: string }>;
+        conclusion?: string;
+        message?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.message || 'Não foi possível aprimorar o trabalho.');
+      }
+
+      const updated: SchoolworkData = {
+        ...target,
+        title: data.title || target.title,
+        introduction: data.introduction || target.introduction,
+        sections: data.sections || target.sections,
+        keyConcepts: data.keyConcepts || target.keyConcepts,
+        conclusion: data.conclusion || target.conclusion,
+      };
+
+      await updateSchoolworkRecord(user.uid, updated.id, {
+        title: updated.title,
+        studentName: updated.studentName,
+        institutionName: updated.institutionName,
+        teacherName: updated.teacherName,
+        subject: updated.subject,
+        topic: updated.topic,
+        city: updated.city,
+        year: updated.year,
+        levelOption: updated.levelOption,
+        abntFormatted: updated.abntFormatted,
+        fontFamily: updated.fontFamily,
+        introduction: updated.introduction,
+        sections: updated.sections,
+        keyConcepts: updated.keyConcepts,
+        conclusion: updated.conclusion,
+        references: updated.references,
+      });
+
+      setDraftWork(updated);
+      onWorkChange(updated);
+      onSavedToLibrary();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Erro ao aprimorar o trabalho com Gemini.'
+      );
+    } finally {
+      setRefiningAction(null);
     }
   };
 
@@ -719,6 +805,32 @@ export function SchoolworkWorkspace({
                 {exportingDocx ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
                 Baixar DOCX
               </button>
+            </div>
+          </div>
+
+          {/* One-Tap Gemini Refinement Bar */}
+          <div className="rounded-2xl border border-purple-200/80 dark:border-purple-800/60 bg-purple-50/60 dark:bg-[#120A24] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-[#2B1450] dark:text-[#A3E635]">
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span>Aprimorar este trabalho com Gemini:</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {[
+                { id: 'grammar' as const, label: 'Revisar gramática e fluidez' },
+                { id: 'deepen' as const, label: 'Aprofundar tópicos' },
+                { id: 'formal' as const, label: 'Tom mais acadêmico' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={Boolean(refiningAction)}
+                  onClick={() => void handleRefineWork(opt.id)}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-purple-200 dark:border-purple-700/70 bg-white dark:bg-[#1B1033] text-xs font-semibold text-slate-700 dark:text-purple-100 hover:border-[#84CC16] active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer"
+                >
+                  {refiningAction === opt.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {opt.label}
+                </button>
+              ))}
             </div>
           </div>
 

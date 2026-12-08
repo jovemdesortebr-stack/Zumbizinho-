@@ -32,6 +32,7 @@ import type {
 import { PLAN_LIMITS } from '../types';
 import { exportSummaryToPdf, formatDatePtBr, summaryToPlainText } from '../utils/exportDocuments';
 import { CameraCaptureModal } from './CameraCaptureModal';
+import { GeminiStudyKit } from './GeminiStudyKit';
 import { CuteBrainIcon, ZumbizinhoMascot } from './ZumbizinhoMascot';
 
 interface SummaryWorkspaceProps {
@@ -1001,6 +1002,14 @@ export function SummaryWorkspace({
               )}
             </div>
           </div>
+
+          {!isEditing && (
+            <GeminiStudyKit
+              user={user}
+              summary={displayedSummary}
+              onOpenAuth={onOpenAuth}
+            />
+          )}
         </section>
       )}
 

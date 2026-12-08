@@ -1,4 +1,5 @@
 import {
+  getRedirectResult,
   onAuthStateChanged,
   sendEmailVerification,
   signOut,
@@ -6,7 +7,7 @@ import {
 } from 'firebase/auth';
 import { AlertCircle, CheckCircle2, Mail, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { AuthModal } from './components/AuthModal';
+import { AuthModal, mapFirebaseAuthError } from './components/AuthModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeDashboard } from './components/HomeDashboard';
 import { LibraryView } from './components/LibraryView';
@@ -49,6 +50,7 @@ function ZumbizinhoApp() {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authRedirectError, setAuthRedirectError] = useState('');
 
   const [summaries, setSummaries] = useState<SummaryData[]>([]);
   const [schoolworks, setSchoolworks] = useState<SchoolworkData[]>([]);
@@ -109,10 +111,20 @@ function ZumbizinhoApp() {
   }, []);
 
   useEffect(() => {
+    void getRedirectResult(auth).catch((err) => {
+      const msg = mapFirebaseAuthError(err);
+      if (msg) {
+        setAuthRedirectError(msg);
+        setAuthModalOpen(true);
+      }
+    });
+
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
       if (firebaseUser && firebaseUser.emailVerified) {
+        setAuthModalOpen(false);
+        setAuthRedirectError('');
         void loadLibrary(firebaseUser);
       } else {
         setProfile(null);
@@ -368,7 +380,14 @@ function ZumbizinhoApp() {
 
       <MobileBottomNav currentView={currentView} onNavigate={handleNavigate} />
 
-      <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+      <AuthModal
+        open={authModalOpen}
+        externalError={authRedirectError}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setAuthRedirectError('');
+        }}
+      />
     </div>
   );
 }
