@@ -1,0 +1,6 @@
+{
+  "name": "ResumIA",
+  "description": "Seus estudos mais simples, inteligentes e organizados. Transforme fotos de páginas, PDFs, documentos e textos grandes em resumos inteligentes e trabalhos escolares formatados.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

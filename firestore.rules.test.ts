@@ -1,0 +1,133 @@
+/**
+ * ResumIA Firestore Security Rules Adversarial Test Specification (Dirty Dozen)
+ * Designed for @firebase/rules-unit-testing against firestore.rules.
+ */
+
+export const DIRTY_DOZEN_PAYLOADS = [
+  {
+    name: '1. Unauthenticated profile creation',
+    auth: null,
+    path: '/users/user_1',
+    operation: 'create',
+    payload: {
+      uid: 'user_1',
+      displayName: 'Ana',
+      email: 'ana@example.com',
+      plan: 'free',
+      subscriptionStatus: 'inactive',
+      summariesCount: 0,
+      worksCount: 0,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '2. Unverified email profile creation',
+    auth: { uid: 'user_1', token: { email_verified: false } },
+    path: '/users/user_1',
+    operation: 'create',
+    payload: { uid: 'user_1', plan: 'free' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '3. Self-assigned premium plan on creation',
+    auth: { uid: 'user_1', token: { email_verified: true } },
+    path: '/users/user_1',
+    operation: 'create',
+    payload: {
+      uid: 'user_1',
+      displayName: 'Ana',
+      email: 'ana@example.com',
+      plan: 'premium',
+      subscriptionStatus: 'active',
+      summariesCount: 0,
+      worksCount: 0,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '4. Privilege escalation on profile update',
+    auth: { uid: 'user_1', token: { email_verified: true } },
+    path: '/users/user_1',
+    operation: 'update',
+    payload: { plan: 'premium', subscriptionStatus: 'active' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '5. Cross-user PII read',
+    auth: { uid: 'user_2', token: { email_verified: true } },
+    path: '/users/user_1',
+    operation: 'get',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '6. Shadow field injection on summary create',
+    auth: { uid: 'user_1', token: { email_verified: true } },
+    path: '/users/user_1/summaries/sum_1',
+    operation: 'create',
+    payload: {
+      id: 'sum_1',
+      ownerId: 'user_1',
+      title: 'Biologia Celular',
+      isAdmin: true,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '7. Identity spoofing in subcollection',
+    auth: { uid: 'user_1', token: { email_verified: true } },
+    path: '/users/user_1/summaries/sum_1',
+    operation: 'create',
+    payload: {
+      id: 'sum_1',
+      ownerId: 'user_2',
+      title: 'História',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '8. Path poisoning with oversized/invalid ID',
+    auth: { uid: 'user_1', token: { email_verified: true } },
+    path: `/users/user_1/summaries/${'a'.repeat(200)}`,
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '9. Timestamp forgery on create',
+    auth: { uid: 'user_1', token: { email_verified: true } },
+    path: '/users/user_1/summaries/sum_2',
+    operation: 'create',
+    payload: {
+      id: 'sum_2',
+      ownerId: 'user_1',
+      createdAt: new Date('2020-01-01T00:00:00Z'),
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '10. Orphan subcollection write without parent user doc',
+    auth: { uid: 'user_999', token: { email_verified: true } },
+    path: '/users/user_999/summaries/sum_orphan',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '11. Oversized array / Denial of Wallet payload',
+    auth: { uid: 'user_1', token: { email_verified: true } },
+    path: '/users/user_1/summaries/sum_3',
+    operation: 'create',
+    payload: {
+      id: 'sum_3',
+      ownerId: 'user_1',
+      keywords: Array.from({ length: 50 }, (_, i) => `tag_${i}`),
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '12. Immutable ownerId tampering on update',
+    auth: { uid: 'user_1', token: { email_verified: true } },
+    path: '/users/user_1/schoolworks/work_1',
+    operation: 'update',
+    payload: { ownerId: 'user_2' },
+    expected: 'PERMISSION_DENIED',
+  },
+];

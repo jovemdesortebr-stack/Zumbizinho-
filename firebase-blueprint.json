@@ -1,0 +1,284 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado do estudante no ResumIA com plano e contadores de uso.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do usuário autenticado no Firebase Auth."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Nome completo ou de exibição do estudante."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "E-mail do estudante."
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["free", "premium"],
+          "description": "Plano atual da conta (free ou premium)."
+        },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": ["inactive", "active", "past_due", "canceled"],
+          "description": "Status verificado da assinatura."
+        },
+        "educationLevel": {
+          "type": "string",
+          "enum": ["fundamental", "medio", "superior"],
+          "description": "Nível de ensino preferido."
+        },
+        "summariesCount": {
+          "type": "number",
+          "description": "Total de resumos criados pelo estudante."
+        },
+        "worksCount": {
+          "type": "number",
+          "description": "Total de trabalhos escolares criados pelo estudante."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação do perfil."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp da última atualização."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "plan",
+        "subscriptionStatus",
+        "summariesCount",
+        "worksCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SummaryDocument": {
+      "title": "SummaryDocument",
+      "description": "Resumo inteligente salvo pelo estudante.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "introduction": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "keyPoints": {
+          "type": "array",
+          "description": "Lista de principais pontos do resumo (máximo 25 itens)."
+        },
+        "development": {
+          "type": "string",
+          "maxLength": 40000
+        },
+        "conclusion": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "keywords": {
+          "type": "array",
+          "description": "Palavras-chave do assunto (máximo 15 itens)."
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["text", "photos", "document"]
+        },
+        "sourceSnippet": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "sizeOption": {
+          "type": "string",
+          "enum": ["short", "medium", "detailed"]
+        },
+        "toneOption": {
+          "type": "string",
+          "enum": ["simple", "academic"]
+        },
+        "levelOption": {
+          "type": "string",
+          "enum": ["fundamental", "medio", "superior"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "introduction",
+        "keyPoints",
+        "development",
+        "conclusion",
+        "keywords",
+        "sourceType",
+        "sizeOption",
+        "toneOption",
+        "levelOption",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SchoolworkDocument": {
+      "title": "SchoolworkDocument",
+      "description": "Trabalho escolar estruturado e formatado (com opção inspirada na ABNT).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "studentName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "institutionName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "teacherName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "topic": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "year": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "levelOption": {
+          "type": "string",
+          "enum": ["fundamental", "medio", "superior"]
+        },
+        "abntFormatted": {
+          "type": "boolean"
+        },
+        "fontFamily": {
+          "type": "string",
+          "enum": ["Arial", "Times New Roman"]
+        },
+        "introduction": {
+          "type": "string",
+          "maxLength": 15000
+        },
+        "sections": {
+          "type": "array",
+          "description": "Tópicos de desenvolvimento do trabalho (máximo 20 seções)."
+        },
+        "keyConcepts": {
+          "type": "array",
+          "description": "Principais conceitos explicados (máximo 25 itens)."
+        },
+        "conclusion": {
+          "type": "string",
+          "maxLength": 15000
+        },
+        "references": {
+          "type": "array",
+          "description": "Referências bibliográficas verificáveis (máximo 25 itens)."
+        },
+        "sourceSummaryId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "studentName",
+        "institutionName",
+        "teacherName",
+        "subject",
+        "topic",
+        "city",
+        "year",
+        "levelOption",
+        "abntFormatted",
+        "fontFamily",
+        "introduction",
+        "sections",
+        "keyConcepts",
+        "conclusion",
+        "references",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil privado do estudante, plano atual e contadores de uso."
+    },
+    "/users/{userId}/summaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/SummaryDocument" },
+      "description": "Resumos inteligentes pertencentes exclusivamente ao estudante."
+    },
+    "/users/{userId}/schoolworks/{workId}": {
+      "schema": { "$ref": "#/entities/SchoolworkDocument" },
+      "description": "Trabalhos escolares pertencentes exclusivamente ao estudante."
+    }
+  }
+}

@@ -1,0 +1,265 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.uid is string
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && data.plan in ['free', 'premium']
+        && data.subscriptionStatus in ['inactive', 'active', 'past_due', 'canceled']
+        && (!('educationLevel' in data) || data.educationLevel in ['fundamental', 'medio', 'superior'])
+        && data.summariesCount is int
+        && data.summariesCount >= 0
+        && data.summariesCount <= 100000
+        && data.worksCount is int
+        && data.worksCount >= 0
+        && data.worksCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStringList(arr, maxLen, itemMaxSize) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= itemMaxSize));
+    }
+
+    function isValidSummary(data, userId, summaryId) {
+      return data.id is string
+        && isValidId(data.id)
+        && data.id == summaryId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 300
+        && data.introduction is string
+        && data.introduction.size() <= 12000
+        && isValidStringList(data.keyPoints, 25, 1000)
+        && data.development is string
+        && data.development.size() <= 40000
+        && data.conclusion is string
+        && data.conclusion.size() <= 12000
+        && isValidStringList(data.keywords, 15, 100)
+        && data.sourceType in ['text', 'photos', 'document']
+        && (!('sourceSnippet' in data) || (data.sourceSnippet is string && data.sourceSnippet.size() <= 1000))
+        && data.sizeOption in ['short', 'medium', 'detailed']
+        && data.toneOption in ['simple', 'academic']
+        && data.levelOption in ['fundamental', 'medio', 'superior']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSectionsList(sections) {
+      return sections is list
+        && sections.size() <= 20
+        && (sections.size() == 0 || (
+          sections[0] is map
+          && sections[0].keys().hasAll(['heading', 'content'])
+          && sections[0].keys().hasOnly(['heading', 'content'])
+          && sections[0].heading is string
+          && sections[0].heading.size() <= 300
+          && sections[0].content is string
+          && sections[0].content.size() <= 20000
+        ));
+    }
+
+    function isValidKeyConceptsList(concepts) {
+      return concepts is list
+        && concepts.size() <= 25
+        && (concepts.size() == 0 || (
+          concepts[0] is map
+          && concepts[0].keys().hasAll(['term', 'explanation'])
+          && concepts[0].keys().hasOnly(['term', 'explanation'])
+          && concepts[0].term is string
+          && concepts[0].term.size() <= 200
+          && concepts[0].explanation is string
+          && concepts[0].explanation.size() <= 2000
+        ));
+    }
+
+    function isValidSchoolwork(data, userId, workId) {
+      return data.id is string
+        && isValidId(data.id)
+        && data.id == workId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 300
+        && data.studentName is string
+        && data.studentName.size() <= 160
+        && data.institutionName is string
+        && data.institutionName.size() <= 200
+        && data.teacherName is string
+        && data.teacherName.size() <= 160
+        && data.subject is string
+        && data.subject.size() <= 160
+        && data.topic is string
+        && data.topic.size() <= 300
+        && data.city is string
+        && data.city.size() <= 120
+        && data.year is string
+        && data.year.size() <= 16
+        && data.levelOption in ['fundamental', 'medio', 'superior']
+        && data.abntFormatted is bool
+        && data.fontFamily in ['Arial', 'Times New Roman']
+        && data.introduction is string
+        && data.introduction.size() <= 15000
+        && isValidSectionsList(data.sections)
+        && isValidKeyConceptsList(data.keyConcepts)
+        && data.conclusion is string
+        && data.conclusion.size() <= 15000
+        && isValidStringList(data.references, 25, 600)
+        && (!('sourceSummaryId' in data) || (data.sourceSummaryId is string && data.sourceSummaryId.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && incoming().keys().hasAll(['uid', 'displayName', 'email', 'plan', 'subscriptionStatus', 'summariesCount', 'worksCount', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'displayName', 'email', 'plan', 'subscriptionStatus', 'educationLevel', 'summariesCount', 'worksCount', 'createdAt', 'updatedAt'])
+        && isValidUserProfile(incoming(), userId)
+        && incoming().plan == 'free'
+        && incoming().subscriptionStatus == 'inactive'
+        && incoming().summariesCount == 0
+        && incoming().worksCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().plan == existing().plan
+        && incoming().subscriptionStatus == existing().subscriptionStatus
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update display profile preferences
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'educationLevel', 'updatedAt'])
+          ||
+          // Action: Increment summary usage counter
+          (incoming().diff(existing()).affectedKeys().hasOnly(['summariesCount', 'updatedAt'])
+            && incoming().summariesCount >= existing().summariesCount
+            && incoming().summariesCount <= existing().summariesCount + 1)
+          ||
+          // Action: Increment work usage counter
+          (incoming().diff(existing()).affectedKeys().hasOnly(['worksCount', 'updatedAt'])
+            && incoming().worksCount >= existing().worksCount
+            && incoming().worksCount <= existing().worksCount + 1)
+        );
+
+      allow delete: if false;
+
+      // Subcollection: Summaries
+      match /summaries/{summaryId} {
+        allow get: if isValidId(userId) && isValidId(summaryId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(summaryId)
+          && isOwner(userId)
+          && incoming().keys().hasAll(['id', 'ownerId', 'title', 'introduction', 'keyPoints', 'development', 'conclusion', 'keywords', 'sourceType', 'sizeOption', 'toneOption', 'levelOption', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['id', 'ownerId', 'title', 'introduction', 'keyPoints', 'development', 'conclusion', 'keywords', 'sourceType', 'sourceSnippet', 'sizeOption', 'toneOption', 'levelOption', 'createdAt', 'updatedAt'])
+          && isValidSummary(incoming(), userId, summaryId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(summaryId)
+          && isOwner(userId)
+          && isValidSummary(incoming(), userId, summaryId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'introduction', 'keyPoints', 'development', 'conclusion', 'keywords', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(summaryId) && isOwner(userId);
+      }
+
+      // Subcollection: Schoolworks
+      match /schoolworks/{workId} {
+        allow get: if isValidId(userId) && isValidId(workId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(workId)
+          && isOwner(userId)
+          && incoming().keys().hasAll(['id', 'ownerId', 'title', 'studentName', 'institutionName', 'teacherName', 'subject', 'topic', 'city', 'year', 'levelOption', 'abntFormatted', 'fontFamily', 'introduction', 'sections', 'keyConcepts', 'conclusion', 'references', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['id', 'ownerId', 'title', 'studentName', 'institutionName', 'teacherName', 'subject', 'topic', 'city', 'year', 'levelOption', 'abntFormatted', 'fontFamily', 'introduction', 'sections', 'keyConcepts', 'conclusion', 'references', 'sourceSummaryId', 'createdAt', 'updatedAt'])
+          && isValidSchoolwork(incoming(), userId, workId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(workId)
+          && isOwner(userId)
+          && isValidSchoolwork(incoming(), userId, workId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'studentName', 'institutionName', 'teacherName', 'subject', 'topic',
+            'city', 'year', 'abntFormatted', 'fontFamily', 'introduction', 'sections',
+            'keyConcepts', 'conclusion', 'references', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(workId) && isOwner(userId);
+      }
+    }
+  }
+}
